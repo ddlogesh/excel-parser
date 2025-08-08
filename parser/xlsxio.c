@@ -13,9 +13,21 @@ bool parse_worksheet(const char *file_name, sqlite3 *db) {
         throw_error("Error fetching worksheets");
         return false;
     }
-
-    bool result = write_worksheet(db, worksheets);
+    int sheet_count = 0;
+    char **sheets = write_worksheet(db, worksheets, &sheet_count);
     xlsxioread_sheetlist_close(worksheets);
+
+    for (int i = 0; i < sheet_count; i++) {
+        xlsxioreadersheet worksheet = xlsxioread_sheet_open(workbook, sheets[i], XLSXIOREAD_SKIP_EMPTY_ROWS);
+        if (worksheet == NULL) {
+            xlsxioread_close(workbook);
+            throw_error("Error fetching worksheet");
+            return false;
+        }
+        write_worksheet_preview(db, worksheet, i + 1);
+        xlsxioread_sheet_close(worksheet);
+        free(sheets[i]);
+    }
     xlsxioread_close(workbook);
-    return result;
+    return true;
 }
