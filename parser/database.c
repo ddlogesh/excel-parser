@@ -10,49 +10,86 @@ sqlite3* init_db(const char *db_filename) {
     return db;
 }
 
-bool write_worksheet(sqlite3 *db, xlsxioreadersheetlist worksheets) {
-    const char *query = "BEGIN; DELETE FROM worksheets; INSERT INTO worksheets (name) VALUES ";
-    size_t buf_size = 1024;
-    char *sql = malloc(buf_size);
-    size_t len = strlen(query);
-    memcpy(sql, query, len);
+char** write_worksheet(sqlite3 *db, xlsxioreadersheetlist worksheets, int *sheet_count) {
+    if (!exec_sql(db, "TRUNCATE TABLE worksheets; TRUNCATE TABLE worksheet_preview; TRUNCATE TABLE worksheet_data;")) return NULL;
 
-    const char *commit = "COMMIT;";
-    size_t commit_len = strlen(commit);
+    char **sheets = malloc(WORKSHEET_LIMIT * sizeof(char *));
+    sqlite3_stmt *ins_stmt;
 
-    int i = 0;
+    const char *insert_sql = "INSERT INTO worksheets (id, name) VALUES (:id, :name)";
+    if (sqlite3_prepare_v2(db, insert_sql, -1, &ins_stmt, NULL) != SQLITE_OK) goto rollback;
+    if (!exec_sql(db, "BEGIN;")) goto rollback;
+
+    int idx_id = sqlite3_bind_parameter_index(ins_stmt, ":id");
+    int idx_name = sqlite3_bind_parameter_index(ins_stmt, ":name");
+    int sheet_num = 0;
     const XLSXIOCHAR *sheet_name;
-    while ((sheet_name = xlsxioread_sheetlist_next(worksheets)) != NULL && i < WORKSHEET_LIMIT) {
-        const size_t sheet_len = strlen(sheet_name);
-        const size_t extra_len = 4 + sheet_len + 2 + commit_len; // `('SHEET'), `
-        if (len + extra_len + 1 >= buf_size) {
-            buf_size = (len + extra_len + 1) * 2;
-            char *new_sql = realloc(sql, buf_size);
-            sql = new_sql;
-        }
-
-        sql[len++] = '(';
-        sql[len++] = '\'';
-        memcpy(sql + len, sheet_name, sheet_len);
-        len += sheet_len;
-        sql[len++] = '\'';
-        sql[len++] = ')';
-        sql[len++] = ',';
-        sql[len++] = ' ';
-
-        i++;
+    while ((sheet_name = xlsxioread_sheetlist_next(worksheets)) != NULL && sheet_num < WORKSHEET_LIMIT) {
+        sheets[sheet_num] = strdup(sheet_name);
+        sqlite3_bind_int(ins_stmt, idx_id, sheet_num + 1);
+        sqlite3_bind_text(ins_stmt, idx_name, sheet_name, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(ins_stmt) != SQLITE_DONE) goto rollback;
+        if (sqlite3_reset(ins_stmt) != SQLITE_OK) goto rollback;
+        sheet_num++;
     }
-    sql[len - 2] = ';';
-    memcpy(sql + len, commit, commit_len);
-    sql[len + commit_len] = '\0';
+    sqlite3_finalize(ins_stmt);
+    if (!exec_sql(db, "COMMIT;")) goto rollback;
+    *sheet_count = sheet_num;
+    return sheets;
 
-    char *err_msg;
-    const int rc = sqlite3_exec(db, sql, 0, 0, &err_msg);
-    bool result = rc == SQLITE_OK;
-    if (!result) throw_error(err_msg);
+rollback:
+    if (ins_stmt) sqlite3_finalize(ins_stmt);
+    if (sheets) {
+        for (int i = 0; i < sheet_num; i++) free(sheets[i]);
+        free(sheets);
+    }
+    exec_sql(db, "ROLLBACK;");
+    return NULL;
+}
 
-    free(err_msg);
-    free(sql);
+bool write_worksheet_preview(sqlite3 *db, xlsxioreadersheet worksheet, int sheet_id) {
+    sqlite3_stmt *ins_stmt;
+    size_t data_buf_size = 1024;
+    char *row_data = malloc(data_buf_size);
 
-    return result;
+    const char *insert_sql = "INSERT INTO worksheet_preview (worksheet_id, row_id, row_data) VALUES (:sheet_id, :row_id, :row_data)";
+    if (sqlite3_prepare_v2(db, insert_sql, -1, &ins_stmt, NULL) != SQLITE_OK) goto rollback;
+    if (!exec_sql(db, "BEGIN;")) goto rollback;
+
+    int idx_sheet_id = sqlite3_bind_parameter_index(ins_stmt, ":sheet_id");
+    int idx_row_id = sqlite3_bind_parameter_index(ins_stmt, ":row_id");
+    int idx_row_data = sqlite3_bind_parameter_index(ins_stmt, ":row_data");
+    int row_num = 0;
+    char *cell_value;
+    while (xlsxioread_sheet_next_row(worksheet) > 0 && row_num < ROW_PREVIEW_LIMIT) {
+        row_data[0] = '\0';
+        while ((cell_value = xlsxioread_sheet_next_cell(worksheet)) != NULL) {
+            strmerge(&row_data, &data_buf_size, cell_value, COL_DELIMITER);
+            xlsxioread_free(cell_value);
+        }
+        size_t row_len = strlen(row_data);
+        if (row_len > 1) row_data[row_len - 1] = '\0';
+
+        sqlite3_bind_int(ins_stmt, idx_sheet_id, sheet_id);
+        sqlite3_bind_int(ins_stmt, idx_row_id, row_num + 1);
+        sqlite3_bind_text(ins_stmt, idx_row_data, row_data, -1, SQLITE_TRANSIENT);
+
+        if (sqlite3_step(ins_stmt) != SQLITE_DONE) goto rollback;
+        if (sqlite3_reset(ins_stmt) != SQLITE_OK) goto rollback;
+        row_num++;
+
+        if (used_memory() >= MAX_BUFFER_SIZE) {
+            if (!exec_sql(db, "COMMIT;")) goto rollback;
+            if (!exec_sql(db, "BEGIN;")) goto rollback;
+        }
+    }
+    sqlite3_finalize(ins_stmt);
+    free(row_data);
+    return exec_sql(db, "COMMIT;");
+
+rollback:
+    if (ins_stmt) sqlite3_finalize(ins_stmt);
+    free(row_data);
+    exec_sql(db, "ROLLBACK;");
+    return false;
 }

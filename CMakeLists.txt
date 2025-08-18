@@ -99,6 +99,8 @@ IF (EMSCRIPTEN)
             -sMODULARIZE=1
             -sFORCE_FILESYSTEM=1
             -sNO_EXIT_RUNTIME=1
+            -sINITIAL_MEMORY=256MB
+            -sMAXIMUM_MEMORY=512MB
             -sALLOW_MEMORY_GROWTH=1
             -sWASM_BIGINT=0
             -O3
