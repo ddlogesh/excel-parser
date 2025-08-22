@@ -13,7 +13,15 @@
 #include <xlsxio_read.h>
 #include "utils.h"
 
-#define exec_sql(db, sql) (sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK)
+#define exec_sql(db, sql) ({                                \
+    char *errmsg = NULL;                                    \
+    int rc = sqlite3_exec(db, sql, NULL, NULL, &errmsg);    \
+    if (rc != SQLITE_OK) {                                  \
+        throw_error(errmsg);                                \
+        sqlite3_free(errmsg);                               \
+    }                                                       \
+    rc == SQLITE_OK;                                        \
+})
 
 sqlite3* init_db(const char *db_filename);
 char** write_worksheet(sqlite3 *db, xlsxioreadersheetlist worksheets, int *sheet_count);

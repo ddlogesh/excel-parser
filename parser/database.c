@@ -11,7 +11,7 @@ sqlite3* init_db(const char *db_filename) {
 }
 
 char** write_worksheet(sqlite3 *db, xlsxioreadersheetlist worksheets, int *sheet_count) {
-    if (!exec_sql(db, "TRUNCATE TABLE worksheets; TRUNCATE TABLE worksheet_preview; TRUNCATE TABLE worksheet_data;")) return NULL;
+    if (!exec_sql(db, "DELETE FROM worksheets; DELETE FROM worksheet_preview; DELETE FROM worksheet_data;")) return NULL;
 
     char **sheets = malloc(WORKSHEET_LIMIT * sizeof(char *));
     sqlite3_stmt *ins_stmt;

@@ -9,11 +9,10 @@
 
 #define throw_error(msg) fprintf(stderr, "ERR: %s\n", msg)
 
-#define strmerge(dest, buf_size, ...)                           \
-    do {                                                        \
-        const char *origin[] = { __VA_ARGS__ };                 \
-        strmerge_list(dest, origin, count(origin), buf_size);   \
-    } while (0)
+#define strmerge(dest, buf_size, ...) ({                    \
+    const char *origin[] = { __VA_ARGS__ };                 \
+    strmerge_list(dest, origin, count(origin), buf_size);   \
+})
 
 size_t used_memory();
 void strmerge_list(char **dest, const char **origin, size_t origin_size, size_t *buf_size);
